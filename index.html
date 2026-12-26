@@ -41,6 +41,266 @@ dialog .rate{width:110px}dialog .listbox{width:180px}dialog .del{color:#ff7b7b}
 #hero div{max-width:560px}#hero h2{font-size:clamp(24px,3.5vw,42px);margin:0}#hero p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 dialog>img.banner{float:none;width:100%;height:clamp(150px,28vw,260px);object-fit:cover;margin:0 0 14px}
 .meter{height:8px;border-radius:8px;background:var(--accent);margin:4px 0 12px}
+dialog .banner{height:clamp(150px,28vw,260px);border-radius:14px;background-size:cover;background-position:center;display:flex;align-items:flex-end;padding:14px;margin-bottom:14px}
+dialog .banner h2{margin:0;font-size:clamp(22px,4vw,32px);line-height:1.15;text-shadow:0 2px 10px #000}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><main>
+<h1>Rafsan’s Watchlist</h1>
+<input id="q" class="wide" type="search" placeholder="Search a movie or show, then press Enter">
+<form id="login" class="row" hidden><input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><button>Sign in to sync</button></form>
+<small id="sync"></small>
+<section id="hero" hidden></section>
+<div id="cont" hidden><h2>Continue watching</h2><div class="grid strip"></div></div>
+<h2 id="head">Trending this week</h2>
+<div id="results" class="grid strip"></div>
+<h2>My library <small id="count"></small></h2>
+<div id="pills" class="row"></div>
+<div class="row"><select id="fType"><option>All types</option><option>Movies</option><option>Shows</option><option>Anime</option></select><select id="fList"></select><select id="fGenre"></select><select id="fStatus" hidden><option>All status</option><option>Priority</option><option>To watch</option><option>Watching</option><option>Continue</option><option>Watched</option></select><select id="sort"><option>Recently added</option><option>TMDB rating</option><option>Year</option><option>Title</option></select></div>
+<div class="row"><button id="rand">Surprise me</button><button id="pick">Select</button></div>
+<div id="lib" class="grid"></div><div id="end"></div>
+<datalist id="lists"></datalist>
+<div id="bar" class="row" hidden><b id="num"></b><input id="toList" list="lists" placeholder="Move to list"><select id="toStatus"><option value="">Keep status</option><option>Priority</option><option>To watch</option><option>Watching</option><option>Continue</option><option>Watched</option></select><button id="apply" class="primary">Apply</button><button id="cancel">Cancel</button></div>
+<details style="margin-top:28px"><summary>Import, backup and settings</summary>
+<div class="row"><input id="listName" class="wide" placeholder="Add to list (default: Unsorted)"><textarea id="bulk" class="wide" rows="5" placeholder="Bulk import: one title per line. Adding the year helps: Oldboy 2003"></textarea><button id="imp">Import titles</button></div>
+<div id="msg"></div>
+<div class="row"><button id="exp">Download backup</button><label>Restore <input id="res" type="file" accept=".json"></label><button id="key">Change API key</button></div></details>
+<footer>This product uses the TMDB API but is not endorsed or certified by TMDB. Where-to-watch data from JustWatch.</footer>
+</main><dialog id="dlg"></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Fill these two in from your Supabase project. Never use the secret / service_role key here.
+const SUPA_URL="https://hwbnsjrmiljhxikppjnh.supabase.co";
+const SUPA_KEY="sb_publishable_lFzmyCrfC5X_3OnHQnXERg_sf7tIls9";
+const $=id=>document.getElementById(id);
+let lib=JSON.parse(localStorage.getItem("wl-lib")||"[]");
+const cache=()=>localStorage.setItem("wl-lib",JSON.stringify(lib));
+let db=null,user=null,timer;
+const store=()=>{cache();localStorage.setItem("wl-dirty","1");clearTimeout(timer);timer=setTimeout(push,1500)};
+const note=t=>$("sync").textContent=t;
+async function push(){
+ if(!user)return;
+ const sent=JSON.stringify(lib);
+ const{error}=await db.from("libraries").upsert({user_id:user.id,data:lib,updated_at:new Date().toISOString()});
+ if(error)return note("Not synced: "+error.message);
+ if(sent===JSON.stringify(lib))localStorage.removeItem("wl-dirty");note("Synced")}
+async function syncKey(){
+ const{data}=await db.auth.getUser();if(!data.user)return;
+ const mine=localStorage.getItem("wl-key"),saved=data.user.user_metadata?.tmdb;
+ if(mine){if(mine!==saved)await db.auth.updateUser({data:{tmdb:mine}})}
+ else if(saved){localStorage.setItem("wl-key",saved);trending()}}
+async function pull(){
+ if(!user)return;
+ await syncKey();
+ const{data,error}=await db.from("libraries").select("data").maybeSingle();
+ if(error)return note("Not synced: "+error.message);
+ const first=localStorage.getItem("wl-user")!==user.id,dirty=first||localStorage.getItem("wl-dirty");
+ if(data&&!dirty)lib=data.data;
+ else if(data){const have=new Set(lib.map(i=>i.id+"|"+i.list));lib=lib.concat(data.data.filter(i=>!have.has(i.id+"|"+i.list)))}
+ localStorage.setItem("wl-user",user.id);cache();draw();
+ if(dirty||!data)await push();else note("Synced")}
+async function startSync(){
+ if(!SUPA_URL||!window.supabase)return note("Sync is off.");
+ db=supabase.createClient(SUPA_URL,SUPA_KEY);
+ user=(await db.auth.getSession()).data.session?.user||null;
+ $("login").hidden=!!user;if(user)pull();
+ $("login").onsubmit=async e=>{e.preventDefault();
+  const{data,error}=await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
+  if(error)return note(error.message);user=data.user;$("login").hidden=true;pull()};
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)pull()})}
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+function apiKey(){let k=localStorage.getItem("wl-key");if(!k){k=(prompt("Paste your TMDB API key (v3)")||"").trim();if(k)localStorage.setItem("wl-key",k)}return k}
+async function api(path,params={}){
+ const r=await fetch("https://api.themoviedb.org/3"+path+"?"+new URLSearchParams({...params,api_key:apiKey()}));
+ if(!r.ok)throw new Error(r.status===401?"Wrong API key. Change it in settings.":"TMDB error "+r.status);return r.json()}
+async function search(text){
+ const m=text.match(/^(.*?)\s+\(?((?:19|20)\d\d)\)?$/);
+ const{results}=await api("/search/multi",{query:m?m[1]:text});
+ const hits=results.filter(x=>x.media_type!=="person");
+ return m?hits.sort((a,b)=>year(b).startsWith(m[2])-year(a).startsWith(m[2])):hits}
+const year=x=>(x.release_date||x.first_air_date||"").slice(0,4);
+async function add(hit,list){
+ const id=hit.media_type+hit.id;
+ if(lib.some(i=>i.id===id&&i.list===list))return;
+ const d=await api(`/${hit.media_type}/${hit.id}`,{append_to_response:"credits"});
+ lib.push({id,list,anime:d.original_language==="ja"&&d.genres.some(g=>g.id===16),status:"To watch",mine:"",added:Date.now(),title:d.title||d.name,year:year(d),poster:d.poster_path,score:+d.vote_average.toFixed(1),genres:d.genres.map(g=>g.name),
+  length:d.runtime?d.runtime+" min":d.number_of_seasons?d.number_of_seasons+" season(s)":"",
+  by:(d.created_by?.length?d.created_by:d.credits.crew.filter(c=>c.job==="Director")).map(c=>c.name).join(", "),
+  cast:d.credits.cast.slice(0,6).map(c=>c.name).join(", "),overview:d.overview});
+ store();draw()}
+const poster=p=>p?el("img",{src:"https://image.tmdb.org/t/p/w342"+p,alt:"",loading:"lazy"}):el("div",{className:"ph"});
+const card=(p,title,sub,fn)=>el("button",{className:"card",onclick:fn},poster(p),el("span",{className:"t",textContent:title}),el("small",{textContent:sub}));
+function options(sel,first,values){const cur=sel.value;sel.replaceChildren(...[first,...new Set(values)].map(v=>el("option",{textContent:v})));sel.value=cur;if(!sel.value)sel.value=first}
+const RANK=["To watch","Priority","Continue","Watching","Watched"];
+function tidy(){
+ let changed=false;const seen=new Map();
+ for(const i of lib){
+  const m=i.list.match(/^(priorities|next|ongoing|continuation|watched|to watch)\b:?\s*(.*)$/i);
+  if(m){const st={priorities:"Priority",next:"Priority",ongoing:"Watching",continuation:"Continue",watched:"Watched","to watch":"To watch"}[m[1].toLowerCase()];
+   if(RANK.indexOf(st)>RANK.indexOf(i.status))i.status=st;
+   i.list=/anime/i.test(m[2])?"Anime":/series/i.test(m[2])?"Movie series":"Unsorted";changed=true}}
+ for(const i of lib){const k=i.id+"|"+i.list,o=seen.get(k);
+  if(!o)seen.set(k,i);else{changed=true;if(RANK.indexOf(i.status)>RANK.indexOf(o.status))o.status=i.status;o.mine=o.mine||i.mine}}
+ if(changed){lib=[...seen.values()];cache();localStorage.setItem("wl-dirty","1")}}
+function draw(){
+ tidy();const T=$("fType").value;
+ options($("fList"),"All lists",lib.map(i=>i.list));options($("fGenre"),"All genres",lib.flatMap(i=>i.genres).sort());
+ const L=$("fList").value,G=$("fGenre").value,S=$("fStatus").value,o=$("sort").value;
+ const shown=lib.filter(i=>(T==="All types"||(T==="Anime"?i.anime||i.list==="Anime":i.id.startsWith(T==="Movies"?"movie":"tv")))&&(L==="All lists"||i.list===L)&&(G==="All genres"||i.genres.includes(G))&&(S==="All status"||i.status===S))
+  .sort((a,b)=>o==="Title"?a.title.localeCompare(b.title):o==="Year"?b.year-a.year:o==="TMDB rating"?b.score-a.score:b.added-a.added);
+ view=shown;$("count").textContent=shown.length+" titles";
+ $("lists").replaceChildren(...[...new Set(lib.map(i=>i.list))].map(v=>el("option",{value:v})));
+ $("pills").replaceChildren(...["All status","Priority","To watch","Watching","Continue","Watched"].map(v=>el("button",{textContent:v==="All status"?"All":v,className:"pill"+($("fStatus").value===v?" on":""),onclick:()=>{$("fStatus").value=v;limit=60;draw()}})));
+ $("lib").replaceChildren(...shown.slice(0,limit).map(libCard));
+ if(!shown.length)$("lib").textContent=lib.length?"Nothing matches these filters.":"Search above to add your first title.";continueRow()}
+let view=[],limit=60,picking=false;const picked=new Set();
+const key=i=>i.id+"|"+i.list;
+function libCard(i){
+ const c=card(i.poster,i.title,`${i.year}, ★ ${i.score}`,()=>{if(!picking)return open(i);picked.delete(key(i))||picked.add(key(i));c.classList.toggle("sel");$("num").textContent=picked.size+" selected"});
+ if(picked.has(key(i)))c.classList.add("sel");return c}
+function move(keys,list,status){
+ for(const i of lib)if(keys.has(key(i))){if(list)i.list=list;if(status)i.status=status}
+ store();draw()}
+function setPick(on){picking=on;picked.clear();$("bar").hidden=!on;$("num").textContent="0 selected";draw()}
+$("pick").onclick=()=>setPick(!picking);$("cancel").onclick=()=>setPick(false);
+$("apply").onclick=()=>{move(new Set(picked),$("toList").value.trim(),$("toStatus").value);$("toList").value="";setPick(false)};
+$("rand").onclick=()=>{if(view.length)open(view[Math.floor(Math.random()*view.length)])};
+$("dlg").onclick=e=>{if(e.target===$("dlg")){const r=$("dlg").getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$("dlg").close()}};
+new IntersectionObserver(([e])=>{if(e.isIntersecting&&limit<view.length){const next=view.slice(limit,limit+60);limit+=60;$("lib").append(...next.map(libCard))}},{rootMargin:"600px"}).observe($("end"));
+function open(i){
+ const st=el("select",{onchange:e=>{i.status=e.target.value;store();draw()}},...["Priority","To watch","Watching","Continue","Watched"].map(v=>el("option",{textContent:v})));st.value=i.status;
+ const mine=el("input",{type:"number",min:1,max:10,className:"rate",placeholder:"Rating",value:i.mine,onchange:e=>{i.mine=e.target.value;store()}});
+ $("dlg").replaceChildren(poster(i.poster),el("h2",{textContent:i.title}),
+  el("small",{textContent:[i.year,i.length,"TMDB "+i.score,i.list].filter(Boolean).join(", ")}),
+  el("p",{textContent:i.genres.join(", ")}),el("p",{textContent:i.overview}),
+  el("small",{textContent:"Director or creator: "+(i.by||"unknown")}),el("small",{textContent:"Cast: "+i.cast}),
+  el("div",{className:"row"},st,mine,
+   el("button",{className:"del",textContent:"Remove",onclick:()=>{if(confirm("Remove this title?")){lib=lib.filter(x=>x!==i);store();draw();$("dlg").close()}}})));
+ $("dlg").prepend(el("button",{className:"x",textContent:"✕",ariaLabel:"Close",onclick:()=>$("dlg").close()}));
+ const to=el("input",{className:"listbox",placeholder:"List name",value:i.list});to.setAttribute("list","lists");
+ $("dlg").append(el("div",{className:"row"},to,el("button",{textContent:"Move to list",onclick:()=>{const v=to.value.trim();if(v){move(new Set([key(i)]),v);$("dlg").close()}}})));
+ const more=el("div");if(i.id.startsWith("tv"))$("dlg").append(progress(i));
+ $("dlg").append(more);extras(i,more);
+ if(!$("dlg").open)$("dlg").showModal()}
+const addCard=h=>{const have=lib.some(i=>i.id===h.media_type+h.id);
+ return card(h.poster_path,h.title||h.name,(have?"✓ In library, ":"")+year(h),()=>preview(h))};
+function preview(h){
+ const mine=lib.find(i=>i.id===h.media_type+h.id);if(mine)return open(mine);
+ const st=el("select",{},...["To watch","Priority","Watching","Continue","Watched"].map(v=>el("option",{textContent:v})));
+ const list=el("input",{className:"listbox",placeholder:"List (optional)"});list.setAttribute("list","lists");
+ const btn=el("button",{className:"primary",textContent:"Add to library",onclick:async()=>{btn.disabled=true;
+  try{const name=list.value.trim()||"Unsorted";await add(h,name);const it=lib.find(i=>i.id===h.media_type+h.id);it.status=st.value;store();draw();open(it)}
+  catch(x){btn.disabled=false;alert(x.message)}}});
+ const more=el("div");
+ $("dlg").replaceChildren(el("button",{className:"x",textContent:"✕",ariaLabel:"Close",onclick:()=>$("dlg").close()}),
+  poster(h.poster_path),el("h2",{textContent:h.title||h.name}),el("small",{textContent:year(h)}),el("p",{textContent:h.overview||""}),
+  el("div",{className:"row"},st,list,btn),more);
+ extras({id:h.media_type+h.id},more);
+ if(!$("dlg").open)$("dlg").showModal();$("dlg").scrollTop=0}
+const big=p=>"https://image.tmdb.org/t/p/w1280"+p;
+function hero(h){if(!h)return;const box=$("hero");box.hidden=false;box.style.backgroundImage=`linear-gradient(0deg,#0b0c10 4%,#0b0c1040 70%),url(${big(h.backdrop_path)})`;
+ box.replaceChildren(el("div",{},el("h2",{textContent:h.title||h.name}),el("p",{textContent:h.overview||""}),el("button",{className:"primary",textContent:"Details",onclick:()=>preview(h)})))}
+function continueRow(){
+ const rows=lib.filter(i=>i.id.startsWith("tv")&&(i.status==="Watching"||i.status==="Continue"));
+ $("cont").hidden=!rows.length;
+ $("cont").lastElementChild.replaceChildren(...rows.map(i=>card(i.poster,i.title,i.e?`S${i.s} E${i.e}`:i.status,()=>open(i))))}
+function progress(i){
+ const num=(k,label)=>el("input",{className:"rate",type:"number",min:k==="s"?1:0,value:i[k]??(k==="s"?1:0),ariaLabel:label,onchange:e=>{i[k]=+e.target.value;i.status="Watching";store();draw()}});
+ const s=num("s","Season"),e=num("e","Episode");
+ return el("div",{className:"row"},"Season",s,"Episode",e,el("button",{textContent:"+1 episode",onclick:()=>{i.s=+s.value;i.e=+e.value+1;e.value=i.e;i.status="Watching";store();draw()}}))}
+function stats(){
+ const done=lib.filter(i=>i.status==="Watched"),hours=Math.round(done.reduce((t,i)=>t+(i.length.endsWith("min")?parseInt(i.length):0),0)/60);
+ const rated=lib.filter(i=>i.mine),avg=rated.length?(rated.reduce((t,i)=>t+ +i.mine,0)/rated.length).toFixed(1):"none yet";
+ const count={};done.forEach(i=>i.genres.forEach(g=>count[g]=(count[g]||0)+1));
+ const top=Object.entries(count).sort((a,b)=>b[1]-a[1]).slice(0,6),max=top[0]?.[1]||1;
+ $("dlg").replaceChildren(el("button",{className:"x",textContent:"✕",ariaLabel:"Close",onclick:()=>$("dlg").close()}),el("h2",{textContent:"Your stats"}),
+  el("p",{textContent:`${lib.length} saved, ${done.length} watched, about ${hours} hours of films`}),el("p",{textContent:"Your average rating: "+avg}),el("h2",{textContent:"Top watched genres"}),
+  ...top.map(([g,n])=>el("div",{},`${g}: ${n}`,el("div",{className:"meter",style:`width:${n/max*100}%`}))));
+ $("dlg").showModal()}
+$("fType").parentNode.append($("rand"),$("pick"),el("button",{textContent:"Stats",onclick:stats}));
+async function trending(){
+ if(!localStorage.getItem("wl-key")){$("results").replaceChildren(el("button",{textContent:"Connect TMDB",onclick:()=>{if(apiKey()){trending();if(user)syncKey()}}}));return}
+ try{const{results}=await api("/trending/all/week");$("head").textContent="Trending this week";$("results").replaceChildren(...results.filter(x=>x.media_type!=="person").map(addCard));hero(results.find(x=>x.backdrop_path&&x.media_type!=="person"))}
+ catch(x){$("results").textContent=x.message}}
+async function extras(i,box){
+ const type=i.id.startsWith("movie")?"movie":"tv";
+ try{const d=await api(`/${type}/${i.id.slice(type.length)}`,{append_to_response:"external_ids,videos,watch/providers,recommendations"});
+  if(d.backdrop_path&&box.isConnected)$("dlg").querySelector(".x").after(el("div",{className:"banner",style:`background-image:linear-gradient(0deg,#12141a,#12141a00 65%),url(${big(d.backdrop_path)})`},el("h2",{textContent:d.title||d.name})));
+  if(d.backdrop_path&&box.isConnected)$("dlg").querySelector(":scope>h2")?.setAttribute("hidden","");
+  const acts=el("div",{className:"row"});box.append(acts);
+  const tt=d.external_ids?.imdb_id;
+  if(tt){const path=type==="movie"?`detail/movie/${tt}/${tt}`:`detail/series/${tt}`;
+   acts.append(el("a",{className:"btn primary",href:"stremio:///"+path,textContent:"Open in Stremio"}),el("a",{className:"btn",href:"https://web.stremio.com/#/"+path,target:"_blank",rel:"noopener",textContent:"Stremio Web"}))}
+  const v=d.videos.results.find(x=>x.site==="YouTube"&&x.type==="Trailer");
+  const w=d["watch/providers"].results.BD||{};
+  const names=[...new Set([...(w.flatrate||[]),...(w.free||[]),...(w.rent||[])].map(x=>x.provider_name))];
+  if(v)acts.append(el("a",{className:"btn",href:"https://www.youtube.com/watch?v="+encodeURIComponent(v.key),target:"_blank",rel:"noopener",textContent:"Trailer"}));
+  if(d.belongs_to_collection){const c=await api("/collection/"+d.belongs_to_collection.id);
+   box.append(el("h2",{textContent:c.name}),el("div",{className:"grid strip"},...c.parts.sort((x,y)=>(x.release_date||"9999").localeCompare(y.release_date||"9999")).map(h=>addCard({...h,media_type:"movie"}))))}
+  if(names.length)box.append(el("p",{textContent:"Where to watch in Bangladesh: "+names.join(", ")}));
+  box.append(el("h2",{textContent:"More like this"}),
+   el("div",{className:"grid strip"},...d.recommendations.results.slice(0,8).map(h=>addCard({...h,media_type:type}))))}
+ catch(x){box.textContent=x.message}}
+$("q").onkeydown=async e=>{
+ if(e.key!=="Enter")return;
+ const text=e.target.value.trim();if(!text)return trending();
+ try{const hits=(await search(text)).slice(0,12);$("head").textContent="Search results";
+  $("results").replaceChildren(...hits.map(addCard));
+  if(!hits.length)$("results").textContent="No matches. Try the original title."}
+ catch(x){$("results").textContent=x.message}};
+$("imp").onclick=async()=>{
+ const list=$("listName").value.trim()||"Unsorted",titles=$("bulk").value.split("\n").map(s=>s.trim()).filter(Boolean),missed=[];
+ $("imp").disabled=true;
+ for(const[n,t]of titles.entries()){$("msg").textContent=`Importing ${n+1} of ${titles.length}`;
+  try{const want=/tv|show|sitcom/i.test(list)?"tv":/movie/i.test(list)&&!/anime/i.test(list)?"movie":"",hits=await search(t),h=(/anime/i.test(list)&&hits.find(x=>x.original_language==="ja"&&x.genre_ids?.includes(16)))||hits.find(x=>x.media_type===want)||hits[0];h?await add(h,list):missed.push(t)}catch(x){missed.push(t)}}
+ $("bulk").value=missed.join("\n");$("msg").textContent=missed.length?missed.length+" not imported. They’re still in the box.":"Imported.";$("imp").disabled=false};
+for(const s of["fType","fList","fGenre","fStatus","sort"])$(s).onchange=draw;
+$("exp").onclick=()=>el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(lib)],{type:"application/json"})),download:"watchlist-backup.json"}).click();
+$("res").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d)&&confirm("Replace your current library?")){lib=d;store();draw()}}catch(x){alert("That isn’t a backup file.")}};
+$("key").onclick=async()=>{localStorage.removeItem("wl-key");if(apiKey()&&user){await syncKey();trending()}};
+draw();trending();startSync();
+</script></body></html><!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rafsan’s Watchlist</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{--bg:#0b0c10;--card:#16181f;--fg:#f3f4f6;--mut:#8d93a1;--line:#ffffff14;--accent:#8b7cff;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(1200px 500px at 50% -200px,#2a2355,transparent),var(--bg);background-repeat:no-repeat;color:var(--fg);font:15px/1.5 "Space Grotesk",system-ui,sans-serif}
+main{max-width:1800px;margin:auto;padding:24px clamp(14px,3vw,48px) 110px}
+h1{margin:0 0 16px;font-size:clamp(30px,4vw,44px);letter-spacing:-.04em}h2{font-size:19px;margin:30px 0 12px;letter-spacing:-.02em}
+input,select,textarea,button,.btn{font:inherit;font-size:16px;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-decoration:none;transition:.2s}
+button,.btn,select{cursor:pointer}button:hover,.btn:hover{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent)}
+.wide{width:100%}#q{position:sticky;top:10px;z-index:5;background:#16181fd9;backdrop-filter:blur(14px);border-radius:999px;padding:14px 22px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;align-items:center}
+.pill{border-radius:999px;padding:7px 16px;font-size:14px}.pill.on,.primary{background:var(--accent);border-color:var(--accent);color:#0b0c10;font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(clamp(105px,11vw,180px),1fr));gap:22px 14px}
+.strip{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:clamp(110px,11vw,170px);overflow-x:auto;scroll-snap-type:x proximity;padding:6px 2px 12px}
+.card{cursor:pointer;background:none;border:0;padding:0;text-align:left;font-size:13.5px;line-height:1.35;scroll-snap-align:start;animation:in .4s both}
+.card img,.ph{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:14px;background:var(--card);display:block;margin-bottom:8px;transition:.25s;box-shadow:0 6px 20px #0006}
+.card:hover img{transform:translateY(-5px);box-shadow:0 14px 30px #000a}.card.sel img{outline:3px solid var(--accent);opacity:.6}
+@keyframes in{from{opacity:0;transform:translateY(10px)}}
+small{display:block;color:var(--mut)}a{color:inherit}
+dialog{border:1px solid var(--line);border-radius:22px;background:#12141af2;color:var(--fg);width:min(680px,95vw);max-height:90vh;padding:24px}
+dialog[open]{animation:in .25s}dialog::backdrop{background:#000b;backdrop-filter:blur(6px)}
+dialog>img{width:clamp(100px,28vw,170px);border-radius:14px;float:right;margin:0 0 12px 18px}
+dialog .strip img{width:100%}
+#bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);width:max-content;max-width:95vw;justify-content:center;background:#1b1e27;border:1px solid var(--line);border-radius:18px;padding:10px;z-index:9;margin:0}
+footer{margin-top:40px;color:var(--mut);font-size:12px}
+.grid{align-items:start}.card{display:flex;flex-direction:column;justify-content:flex-start;min-width:0;width:100%}
+.card .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.7em;overflow-wrap:anywhere}
+.row:has(>#fType){display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.row:has(>#fType)>select{width:100%;min-width:0}
+.row>button,.row>.btn,.row>select,.row>input{min-height:44px}.row>.pill{min-height:36px}
+h2 small{display:inline;font-size:13px;margin-left:8px;font-weight:400}
+#pills{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}#pills>.pill{flex:none}
+.card .t{display:block;min-height:0;white-space:nowrap;text-overflow:ellipsis;width:100%}
+dialog .x{display:block;position:sticky;top:0;z-index:2;margin:-10px -10px 8px auto;width:40px;height:40px;min-height:0;padding:0;border-radius:50%}
+dialog .rate{width:110px}dialog .listbox{width:180px}dialog .del{color:#ff7b7b}
+#lib:not(:has(.card)){display:block}
+#hero{min-height:clamp(240px,34vw,440px);border-radius:22px;background-size:cover;background-position:center 25%;display:flex;align-items:flex-end;padding:clamp(16px,3vw,36px);margin-top:14px;animation:in .5s both}
+#hero div{max-width:560px}#hero h2{font-size:clamp(24px,3.5vw,42px);margin:0}#hero p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+dialog>img.banner{float:none;width:100%;height:clamp(150px,28vw,260px);object-fit:cover;margin:0 0 14px}
+.meter{height:8px;border-radius:8px;background:var(--accent);margin:4px 0 12px}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><main>
 <h1>Rafsan’s Watchlist</h1>
