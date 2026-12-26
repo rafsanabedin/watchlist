@@ -18,6 +18,9 @@ dialog{border:0;border-radius:14px;background:var(--bg);color:var(--fg);width:mi
 dialog::backdrop{background:#000a}dialog img{width:110px;border-radius:8px;float:right;margin:0 0 10px 14px}
 .strip{grid-auto-flow:column;grid-auto-columns:115px;grid-template-columns:none;overflow-x:auto;padding-bottom:8px}h2{font-size:18px;margin:22px 0 10px}dialog .strip img{width:100%;float:none;margin:0 0 6px}a{color:inherit}
 footer{margin-top:40px;color:var(--mut);font-size:12px}
+main{max-width:1800px;padding:clamp(12px,3vw,40px)}
+.grid{grid-template-columns:repeat(auto-fill,minmax(clamp(100px,12vw,180px),1fr))}
+.strip{grid-template-columns:none;grid-auto-columns:clamp(110px,12vw,180px)}
 </style></head><body><main>
 <h1>Watchlist</h1>
 <input id="q" class="wide" type="search" placeholder="Search a movie or show, then press Enter">
