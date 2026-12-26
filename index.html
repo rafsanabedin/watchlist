@@ -196,6 +196,11 @@ function preview(h){
   el("div",{className:"row"},st,list,btn),more);
  extras({id:h.media_type+h.id},more);
  if(!$("dlg").open)$("dlg").showModal();$("dlg").scrollTop=0}
+// retry a failed poster once, then load it through the wsrv.nl image proxy
+document.addEventListener("error",e=>{const m=e.target;if(m.tagName!=="IMG")return;
+ const n=+(m.dataset.try||0);if(n>1)return;m.dataset.try=n+1;
+ const url=m.dataset.url||(m.dataset.url=m.src);
+ setTimeout(()=>{m.src=n?"https://wsrv.nl/?url="+encodeURIComponent(url):url+"?r=1"},800)},true);
 const big=p=>"https://image.tmdb.org/t/p/w1280"+p;
 function hero(h){if(!h)return;const box=$("hero");box.hidden=false;box.style.backgroundImage=`linear-gradient(0deg,#0b0c10 4%,#0b0c1040 70%),url(${big(h.backdrop_path)})`;
  box.replaceChildren(el("div",{},el("h2",{textContent:h.title||h.name}),el("p",{textContent:h.overview||""}),el("button",{className:"primary",textContent:"Details",onclick:()=>preview(h)})))}
