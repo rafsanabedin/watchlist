@@ -55,8 +55,14 @@ async function push(){
  const{error}=await db.from("libraries").upsert({user_id:user.id,data:lib,updated_at:new Date().toISOString()});
  if(error)return note("Not synced: "+error.message);
  if(sent===JSON.stringify(lib))localStorage.removeItem("wl-dirty");note("Synced")}
+async function syncKey(){
+ const{data}=await db.auth.getUser();if(!data.user)return;
+ const mine=localStorage.getItem("wl-key"),saved=data.user.user_metadata?.tmdb;
+ if(mine){if(mine!==saved)await db.auth.updateUser({data:{tmdb:mine}})}
+ else if(saved){localStorage.setItem("wl-key",saved);trending()}}
 async function pull(){
  if(!user)return;
+ await syncKey();
  const{data,error}=await db.from("libraries").select("data").maybeSingle();
  if(error)return note("Not synced: "+error.message);
  const first=localStorage.getItem("wl-user")!==user.id,dirty=first||localStorage.getItem("wl-dirty");
@@ -129,7 +135,7 @@ function open(i){
  if(!$("dlg").open)$("dlg").showModal()}
 const addCard=h=>card(h.poster_path,h.title||h.name,"+ Add "+year(h),async e=>{const note=e.currentTarget.querySelector("small");try{await add(h,$("listName").value.trim()||$("fList").value.replace("All lists","Unsorted"));note.textContent="Added"}catch(x){alert(x.message)}});
 async function trending(){
- if(!localStorage.getItem("wl-key")){$("results").replaceChildren(el("button",{textContent:"Connect TMDB",onclick:()=>{if(apiKey())trending()}}));return}
+ if(!localStorage.getItem("wl-key")){$("results").replaceChildren(el("button",{textContent:"Connect TMDB",onclick:()=>{if(apiKey()){trending();if(user)syncKey()}}}));return}
  try{const{results}=await api("/trending/all/week");$("head").textContent="Trending this week";$("results").replaceChildren(...results.filter(x=>x.media_type!=="person").map(addCard))}
  catch(x){$("results").textContent=x.message}}
 async function extras(i,box){
@@ -158,6 +164,6 @@ $("imp").onclick=async()=>{
 for(const s of["fType","fList","fGenre","fStatus","sort"])$(s).onchange=draw;
 $("exp").onclick=()=>el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(lib)],{type:"application/json"})),download:"watchlist-backup.json"}).click();
 $("res").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d)&&confirm("Replace your current library?")){lib=d;store();draw()}}catch(x){alert("That isn’t a backup file.")}};
-$("key").onclick=()=>{localStorage.removeItem("wl-key");apiKey()};
+$("key").onclick=async()=>{localStorage.removeItem("wl-key");if(apiKey()&&user){await syncKey();trending()}};
 draw();trending();startSync();
 </script></body></html>
