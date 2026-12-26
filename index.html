@@ -30,7 +30,7 @@ main{max-width:1800px;padding:clamp(12px,3vw,40px)}
 <h2 id="head">Trending this week</h2>
 <div id="results" class="grid strip"></div>
 <h2>My library</h2>
-<div class="row"><select id="fType"><option>All types</option><option>Movies</option><option>Shows</option></select><select id="fList"></select><select id="fGenre"></select><select id="fStatus"><option>All status</option><option>Priority</option><option>To watch</option><option>Watching</option><option>Continue</option><option>Watched</option></select><select id="sort"><option>Recently added</option><option>TMDB rating</option><option>Year</option><option>Title</option></select></div>
+<div class="row"><select id="fType"><option>All types</option><option>Movies</option><option>Shows</option><option>Anime</option></select><select id="fList"></select><select id="fGenre"></select><select id="fStatus"><option>All status</option><option>Priority</option><option>To watch</option><option>Watching</option><option>Continue</option><option>Watched</option></select><select id="sort"><option>Recently added</option><option>TMDB rating</option><option>Year</option><option>Title</option></select></div>
 <div id="lib" class="grid"></div>
 <details style="margin-top:28px"><summary>Import, backup and settings</summary>
 <div class="row"><input id="listName" class="wide" placeholder="Add to list (default: Unsorted)"><textarea id="bulk" class="wide" rows="5" placeholder="Bulk import: one title per line. Adding the year helps: Oldboy 2003"></textarea><button id="imp">Import titles</button></div>
@@ -88,7 +88,7 @@ async function add(hit,list){
  const id=hit.media_type+hit.id;
  if(lib.some(i=>i.id===id&&i.list===list))return;
  const d=await api(`/${hit.media_type}/${hit.id}`,{append_to_response:"credits"});
- lib.push({id,list,status:"To watch",mine:"",added:Date.now(),title:d.title||d.name,year:year(d),poster:d.poster_path,score:+d.vote_average.toFixed(1),genres:d.genres.map(g=>g.name),
+ lib.push({id,list,anime:d.original_language==="ja"&&d.genres.some(g=>g.id===16),status:"To watch",mine:"",added:Date.now(),title:d.title||d.name,year:year(d),poster:d.poster_path,score:+d.vote_average.toFixed(1),genres:d.genres.map(g=>g.name),
   length:d.runtime?d.runtime+" min":d.number_of_seasons?d.number_of_seasons+" season(s)":"",
   by:(d.created_by?.length?d.created_by:d.credits.crew.filter(c=>c.job==="Director")).map(c=>c.name).join(", "),
   cast:d.credits.cast.slice(0,6).map(c=>c.name).join(", "),overview:d.overview});
@@ -111,7 +111,7 @@ function draw(){
  tidy();const T=$("fType").value;
  options($("fList"),"All lists",lib.map(i=>i.list));options($("fGenre"),"All genres",lib.flatMap(i=>i.genres).sort());
  const L=$("fList").value,G=$("fGenre").value,S=$("fStatus").value,o=$("sort").value;
- const shown=lib.filter(i=>(T==="All types"||i.id.startsWith(T==="Movies"?"movie":"tv"))&&(L==="All lists"||i.list===L)&&(G==="All genres"||i.genres.includes(G))&&(S==="All status"||i.status===S))
+ const shown=lib.filter(i=>(T==="All types"||(T==="Anime"?i.anime||i.list==="Anime":i.id.startsWith(T==="Movies"?"movie":"tv")))&&(L==="All lists"||i.list===L)&&(G==="All genres"||i.genres.includes(G))&&(S==="All status"||i.status===S))
   .sort((a,b)=>o==="Title"?a.title.localeCompare(b.title):o==="Year"?b.year-a.year:o==="TMDB rating"?b.score-a.score:b.added-a.added);
  $("lib").replaceChildren(...shown.map(i=>card(i.poster,i.title,`${i.year}, ★ ${i.score}`,()=>open(i))));
  if(!shown.length)$("lib").textContent=lib.length?"Nothing matches these filters.":"Search above to add your first title."}
@@ -153,7 +153,7 @@ $("imp").onclick=async()=>{
  const list=$("listName").value.trim()||"Unsorted",titles=$("bulk").value.split("\n").map(s=>s.trim()).filter(Boolean),missed=[];
  $("imp").disabled=true;
  for(const[n,t]of titles.entries()){$("msg").textContent=`Importing ${n+1} of ${titles.length}`;
-  try{const want=/tv|show|sitcom/i.test(list)?"tv":/movie/i.test(list)&&!/anime/i.test(list)?"movie":"",hits=await search(t),h=hits.find(x=>x.media_type===want)||hits[0];h?await add(h,list):missed.push(t)}catch(x){missed.push(t)}}
+  try{const want=/tv|show|sitcom/i.test(list)?"tv":/movie/i.test(list)&&!/anime/i.test(list)?"movie":"",hits=await search(t),h=(/anime/i.test(list)&&hits.find(x=>x.original_language==="ja"&&x.genre_ids?.includes(16)))||hits.find(x=>x.media_type===want)||hits[0];h?await add(h,list):missed.push(t)}catch(x){missed.push(t)}}
  $("bulk").value=missed.join("\n");$("msg").textContent=missed.length?missed.length+" not imported. They’re still in the box.":"Imported.";$("imp").disabled=false};
 for(const s of["fType","fList","fGenre","fStatus","sort"])$(s).onchange=draw;
 $("exp").onclick=()=>el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(lib)],{type:"application/json"})),download:"watchlist-backup.json"}).click();
