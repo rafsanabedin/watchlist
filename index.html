@@ -30,7 +30,7 @@ main{max-width:1800px;padding:clamp(12px,3vw,40px)}
 <h2 id="head">Trending this week</h2>
 <div id="results" class="grid strip"></div>
 <h2>My library</h2>
-<div class="row"><select id="fList"></select><select id="fGenre"></select><select id="fStatus"><option>All status</option><option>To watch</option><option>Watching</option><option>Watched</option></select><select id="sort"><option>Recently added</option><option>TMDB rating</option><option>Year</option><option>Title</option></select></div>
+<div class="row"><select id="fType"><option>All types</option><option>Movies</option><option>Shows</option></select><select id="fList"></select><select id="fGenre"></select><select id="fStatus"><option>All status</option><option>Priority</option><option>To watch</option><option>Watching</option><option>Continue</option><option>Watched</option></select><select id="sort"><option>Recently added</option><option>TMDB rating</option><option>Year</option><option>Title</option></select></div>
 <div id="lib" class="grid"></div>
 <details style="margin-top:28px"><summary>Import, backup and settings</summary>
 <div class="row"><input id="listName" class="wide" placeholder="Add to list (default: Unsorted)"><textarea id="bulk" class="wide" rows="5" placeholder="Bulk import: one title per line. Adding the year helps: Oldboy 2003"></textarea><button id="imp">Import titles</button></div>
@@ -96,15 +96,27 @@ async function add(hit,list){
 const poster=p=>p?el("img",{src:"https://image.tmdb.org/t/p/w342"+p,alt:"",loading:"lazy"}):el("div",{className:"ph"});
 const card=(p,title,sub,fn)=>el("button",{className:"card",onclick:fn},poster(p),title,el("small",{textContent:sub}));
 function options(sel,first,values){const cur=sel.value;sel.replaceChildren(...[first,...new Set(values)].map(v=>el("option",{textContent:v})));sel.value=cur;if(!sel.value)sel.value=first}
+const RANK=["To watch","Priority","Continue","Watching","Watched"];
+function tidy(){
+ let changed=false;const seen=new Map();
+ for(const i of lib){
+  const m=i.list.match(/^(priorities|next|ongoing|continuation|watched|to watch)\b:?\s*(.*)$/i);
+  if(m){const st={priorities:"Priority",next:"Priority",ongoing:"Watching",continuation:"Continue",watched:"Watched","to watch":"To watch"}[m[1].toLowerCase()];
+   if(RANK.indexOf(st)>RANK.indexOf(i.status))i.status=st;
+   i.list=/anime/i.test(m[2])?"Anime":/series/i.test(m[2])?"Movie series":"Unsorted";changed=true}}
+ for(const i of lib){const k=i.id+"|"+i.list,o=seen.get(k);
+  if(!o)seen.set(k,i);else{changed=true;if(RANK.indexOf(i.status)>RANK.indexOf(o.status))o.status=i.status;o.mine=o.mine||i.mine}}
+ if(changed){lib=[...seen.values()];cache();localStorage.setItem("wl-dirty","1")}}
 function draw(){
+ tidy();const T=$("fType").value;
  options($("fList"),"All lists",lib.map(i=>i.list));options($("fGenre"),"All genres",lib.flatMap(i=>i.genres).sort());
  const L=$("fList").value,G=$("fGenre").value,S=$("fStatus").value,o=$("sort").value;
- const shown=lib.filter(i=>(L==="All lists"||i.list===L)&&(G==="All genres"||i.genres.includes(G))&&(S==="All status"||i.status===S))
+ const shown=lib.filter(i=>(T==="All types"||i.id.startsWith(T==="Movies"?"movie":"tv"))&&(L==="All lists"||i.list===L)&&(G==="All genres"||i.genres.includes(G))&&(S==="All status"||i.status===S))
   .sort((a,b)=>o==="Title"?a.title.localeCompare(b.title):o==="Year"?b.year-a.year:o==="TMDB rating"?b.score-a.score:b.added-a.added);
  $("lib").replaceChildren(...shown.map(i=>card(i.poster,i.title,`${i.year}, ★ ${i.score}`,()=>open(i))));
  if(!shown.length)$("lib").textContent=lib.length?"Nothing matches these filters.":"Search above to add your first title."}
 function open(i){
- const st=el("select",{onchange:e=>{i.status=e.target.value;store();draw()}},...["To watch","Watching","Watched"].map(v=>el("option",{textContent:v})));st.value=i.status;
+ const st=el("select",{onchange:e=>{i.status=e.target.value;store();draw()}},...["Priority","To watch","Watching","Continue","Watched"].map(v=>el("option",{textContent:v})));st.value=i.status;
  const mine=el("input",{type:"number",min:1,max:10,placeholder:"My rating /10",value:i.mine,onchange:e=>{i.mine=e.target.value;store()}});
  $("dlg").replaceChildren(poster(i.poster),el("h2",{textContent:i.title}),
   el("small",{textContent:[i.year,i.length,"TMDB "+i.score,i.list].filter(Boolean).join(", ")}),
@@ -141,9 +153,9 @@ $("imp").onclick=async()=>{
  const list=$("listName").value.trim()||"Unsorted",titles=$("bulk").value.split("\n").map(s=>s.trim()).filter(Boolean),missed=[];
  $("imp").disabled=true;
  for(const[n,t]of titles.entries()){$("msg").textContent=`Importing ${n+1} of ${titles.length}`;
-  try{const h=(await search(t))[0];h?await add(h,list):missed.push(t)}catch(x){missed.push(t)}}
+  try{const want=/tv|show|sitcom/i.test(list)?"tv":/movie/i.test(list)&&!/anime/i.test(list)?"movie":"",hits=await search(t),h=hits.find(x=>x.media_type===want)||hits[0];h?await add(h,list):missed.push(t)}catch(x){missed.push(t)}}
  $("bulk").value=missed.join("\n");$("msg").textContent=missed.length?missed.length+" not imported. They’re still in the box.":"Imported.";$("imp").disabled=false};
-for(const s of["fList","fGenre","fStatus","sort"])$(s).onchange=draw;
+for(const s of["fType","fList","fGenre","fStatus","sort"])$(s).onchange=draw;
 $("exp").onclick=()=>el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(lib)],{type:"application/json"})),download:"watchlist-backup.json"}).click();
 $("res").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d)&&confirm("Replace your current library?")){lib=d;store();draw()}}catch(x){alert("That isn’t a backup file.")}};
 $("key").onclick=()=>{localStorage.removeItem("wl-key");apiKey()};
