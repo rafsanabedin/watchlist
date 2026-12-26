@@ -33,6 +33,10 @@ footer{margin-top:40px;color:var(--mut);font-size:12px}
 .row>button,.row>.btn,.row>select,.row>input{min-height:44px}.row>.pill{min-height:36px}
 h2 small{display:inline;font-size:13px;margin-left:8px;font-weight:400}
 #pills{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}#pills>.pill{flex:none}
+.card .t{display:block;min-height:0;white-space:nowrap;text-overflow:ellipsis;width:100%}
+dialog .x{display:block;position:sticky;top:0;z-index:2;margin:-10px -10px 8px auto;width:40px;height:40px;min-height:0;padding:0;border-radius:50%}
+dialog .rate{width:110px}dialog .listbox{width:180px}dialog .del{color:#ff7b7b}
+#lib:not(:has(.card)){display:block}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body><main>
 <h1>Rafsan’s Watchlist</h1>
@@ -156,15 +160,15 @@ $("dlg").onclick=e=>{if(e.target===$("dlg")){const r=$("dlg").getBoundingClientR
 new IntersectionObserver(([e])=>{if(e.isIntersecting&&limit<view.length){const next=view.slice(limit,limit+60);limit+=60;$("lib").append(...next.map(libCard))}},{rootMargin:"600px"}).observe($("end"));
 function open(i){
  const st=el("select",{onchange:e=>{i.status=e.target.value;store();draw()}},...["Priority","To watch","Watching","Continue","Watched"].map(v=>el("option",{textContent:v})));st.value=i.status;
- const mine=el("input",{type:"number",min:1,max:10,placeholder:"My rating /10",value:i.mine,onchange:e=>{i.mine=e.target.value;store()}});
+ const mine=el("input",{type:"number",min:1,max:10,className:"rate",placeholder:"Rating",value:i.mine,onchange:e=>{i.mine=e.target.value;store()}});
  $("dlg").replaceChildren(poster(i.poster),el("h2",{textContent:i.title}),
   el("small",{textContent:[i.year,i.length,"TMDB "+i.score,i.list].filter(Boolean).join(", ")}),
   el("p",{textContent:i.genres.join(", ")}),el("p",{textContent:i.overview}),
   el("small",{textContent:"Director or creator: "+(i.by||"unknown")}),el("small",{textContent:"Cast: "+i.cast}),
   el("div",{className:"row"},st,mine,
-   el("button",{textContent:"Remove",onclick:()=>{if(confirm("Remove this title?")){lib=lib.filter(x=>x!==i);store();draw();$("dlg").close()}}}),
-   el("button",{textContent:"Close",onclick:()=>$("dlg").close()})));
- const to=el("input",{placeholder:"List name",value:i.list});to.setAttribute("list","lists");
+   el("button",{className:"del",textContent:"Remove",onclick:()=>{if(confirm("Remove this title?")){lib=lib.filter(x=>x!==i);store();draw();$("dlg").close()}}})));
+ $("dlg").prepend(el("button",{className:"x",textContent:"✕",ariaLabel:"Close",onclick:()=>$("dlg").close()}));
+ const to=el("input",{className:"listbox",placeholder:"List name",value:i.list});to.setAttribute("list","lists");
  $("dlg").append(el("div",{className:"row"},to,el("button",{textContent:"Move to list",onclick:()=>{const v=to.value.trim();if(v){move(new Set([key(i)]),v);$("dlg").close()}}})));
  const more=el("div");$("dlg").append(more);extras(i,more);
  if(!$("dlg").open)$("dlg").showModal()}
@@ -176,16 +180,18 @@ async function trending(){
 async function extras(i,box){
  const type=i.id.startsWith("movie")?"movie":"tv";
  try{const d=await api(`/${type}/${i.id.slice(type.length)}`,{append_to_response:"external_ids,videos,watch/providers,recommendations"});
+  const acts=el("div",{className:"row"});box.append(acts);
   const tt=d.external_ids?.imdb_id;
   if(tt){const path=type==="movie"?`detail/movie/${tt}/${tt}`:`detail/series/${tt}`;
-   box.append(el("div",{className:"row"},el("a",{className:"btn primary",href:"stremio:///"+path,textContent:"Open in Stremio"}),el("a",{className:"btn",href:"https://web.stremio.com/#/"+path,target:"_blank",rel:"noopener",textContent:"Stremio Web"})))}
+   acts.append(el("a",{className:"btn primary",href:"stremio:///"+path,textContent:"Open in Stremio"}),el("a",{className:"btn",href:"https://web.stremio.com/#/"+path,target:"_blank",rel:"noopener",textContent:"Stremio Web"}))}
   const v=d.videos.results.find(x=>x.site==="YouTube"&&x.type==="Trailer");
   const w=d["watch/providers"].results.BD||{};
   const names=[...new Set([...(w.flatrate||[]),...(w.free||[]),...(w.rent||[])].map(x=>x.provider_name))];
-  if(v)box.append(el("p",{},el("a",{href:"https://www.youtube.com/watch?v="+encodeURIComponent(v.key),target:"_blank",rel:"noopener",textContent:"Watch trailer"})));
+  if(v)acts.append(el("a",{className:"btn",href:"https://www.youtube.com/watch?v="+encodeURIComponent(v.key),target:"_blank",rel:"noopener",textContent:"Trailer"}));
   if(d.belongs_to_collection){const c=await api("/collection/"+d.belongs_to_collection.id);
    box.append(el("h2",{textContent:c.name}),el("div",{className:"grid strip"},...c.parts.sort((x,y)=>(x.release_date||"9999").localeCompare(y.release_date||"9999")).map(h=>addCard({...h,media_type:"movie"}))))}
-  box.append(el("p",{textContent:"Where to watch in Bangladesh: "+(names.join(", ")||"no data")}),el("h2",{textContent:"More like this"}),
+  if(names.length)box.append(el("p",{textContent:"Where to watch in Bangladesh: "+names.join(", ")}));
+  box.append(el("h2",{textContent:"More like this"}),
    el("div",{className:"grid strip"},...d.recommendations.results.slice(0,8).map(h=>addCard({...h,media_type:type}))))}
  catch(x){box.textContent=x.message}}
 $("q").onkeydown=async e=>{
