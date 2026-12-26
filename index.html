@@ -145,6 +145,8 @@ async function extras(i,box){
   const w=d["watch/providers"].results.BD||{};
   const names=[...new Set([...(w.flatrate||[]),...(w.free||[]),...(w.rent||[])].map(x=>x.provider_name))];
   if(v)box.append(el("p",{},el("a",{href:"https://www.youtube.com/watch?v="+encodeURIComponent(v.key),target:"_blank",rel:"noopener",textContent:"Watch trailer"})));
+  if(d.belongs_to_collection){const c=await api("/collection/"+d.belongs_to_collection.id);
+   box.append(el("h2",{textContent:c.name}),el("div",{className:"grid strip"},...c.parts.sort((x,y)=>(x.release_date||"9999").localeCompare(y.release_date||"9999")).map(h=>addCard({...h,media_type:"movie"}))))}
   box.append(el("p",{textContent:"Where to watch in Bangladesh: "+(names.join(", ")||"no data")}),el("h2",{textContent:"More like this"}),
    el("div",{className:"grid strip"},...d.recommendations.results.slice(0,8).map(h=>addCard({...h,media_type:type}))))}
  catch(x){box.textContent=x.message}}
