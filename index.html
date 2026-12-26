@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Watchlist</title>
+<style>
+:root{--bg:#fff;--fg:#14171c;--mut:#6d737d;--soft:#f1f2f4;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#121418;--fg:#eef0f3;--mut:#979da8;--soft:#1e2127;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:20px 16px}
+h1{margin:0 0 16px;font-size:30px;letter-spacing:-.03em}
+input,select,textarea,button{font:inherit;font-size:16px;color:inherit;background:var(--soft);border:0;border-radius:8px;padding:10px 12px}
+button{cursor:pointer}.wide{width:100%}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:18px 12px}
+.card{cursor:pointer;background:none;border:0;padding:0;text-align:left;font-size:13px;line-height:1.3}
+.card img,.ph{width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:8px;background:var(--soft);display:block;margin-bottom:6px}
+small{display:block;color:var(--mut)}
+dialog{border:0;border-radius:14px;background:var(--bg);color:var(--fg);width:min(520px,94vw);max-height:88vh;padding:20px}
+dialog::backdrop{background:#000a}dialog img{width:110px;border-radius:8px;float:right;margin:0 0 10px 14px}
+.strip{grid-auto-flow:column;grid-auto-columns:115px;grid-template-columns:none;overflow-x:auto;padding-bottom:8px}h2{font-size:18px;margin:22px 0 10px}dialog .strip img{width:100%;float:none;margin:0 0 6px}a{color:inherit}
+footer{margin-top:40px;color:var(--mut);font-size:12px}
+</style></head><body><main>
+<h1>Watchlist</h1>
+<input id="q" class="wide" type="search" placeholder="Search a movie or show, then press Enter">
+<form id="login" class="row" hidden><input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><button>Sign in to sync</button></form>
+<small id="sync"></small>
+<h2 id="head">Trending this week</h2>
+<div id="results" class="grid strip"></div>
+<h2>My library</h2>
+<div class="row"><select id="fList"></select><select id="fGenre"></select><select id="fStatus"><option>All status</option><option>To watch</option><option>Watching</option><option>Watched</option></select><select id="sort"><option>Recently added</option><option>TMDB rating</option><option>Year</option><option>Title</option></select></div>
+<div id="lib" class="grid"></div>
+<details style="margin-top:28px"><summary>Import, backup and settings</summary>
+<div class="row"><input id="listName" class="wide" placeholder="Add to list (default: Unsorted)"><textarea id="bulk" class="wide" rows="5" placeholder="Bulk import: one title per line. Adding the year helps: Oldboy 2003"></textarea><button id="imp">Import titles</button></div>
+<div id="msg"></div>
+<div class="row"><button id="exp">Download backup</button><label>Restore <input id="res" type="file" accept=".json"></label><button id="key">Change API key</button></div></details>
+<footer>This product uses the TMDB API but is not endorsed or certified by TMDB. Where-to-watch data from JustWatch.</footer>
+</main><dialog id="dlg"></dialog>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Fill these two in from your Supabase project. Never use the secret / service_role key here.
+const SUPA_URL="https://hwbnsjrmiljhxikppjnh.supabase.co";
+const SUPA_KEY="sb_publishable_lFzmyCrfC5X_3OnHQnXERg_sf7tIls9";
+const $=id=>document.getElementById(id);
+let lib=JSON.parse(localStorage.getItem("wl-lib")||"[]");
+const cache=()=>localStorage.setItem("wl-lib",JSON.stringify(lib));
+let db=null,user=null,timer;
+const store=()=>{cache();localStorage.setItem("wl-dirty","1");clearTimeout(timer);timer=setTimeout(push,1500)};
+const note=t=>$("sync").textContent=t;
+async function push(){
+ if(!user)return;
+ const sent=JSON.stringify(lib);
+ const{error}=await db.from("libraries").upsert({user_id:user.id,data:lib,updated_at:new Date().toISOString()});
+ if(error)return note("Not synced: "+error.message);
+ if(sent===JSON.stringify(lib))localStorage.removeItem("wl-dirty");note("Synced")}
+async function pull(){
+ if(!user)return;
+ const{data,error}=await db.from("libraries").select("data").maybeSingle();
+ if(error)return note("Not synced: "+error.message);
+ const first=localStorage.getItem("wl-user")!==user.id,dirty=first||localStorage.getItem("wl-dirty");
+ if(data&&!dirty)lib=data.data;
+ else if(data){const have=new Set(lib.map(i=>i.id+"|"+i.list));lib=lib.concat(data.data.filter(i=>!have.has(i.id+"|"+i.list)))}
+ localStorage.setItem("wl-user",user.id);cache();draw();
+ if(dirty||!data)await push();else note("Synced")}
+async function startSync(){
+ if(!SUPA_URL||!window.supabase)return note("Sync is off.");
+ db=supabase.createClient(SUPA_URL,SUPA_KEY);
+ user=(await db.auth.getSession()).data.session?.user||null;
+ $("login").hidden=!!user;if(user)pull();
+ $("login").onsubmit=async e=>{e.preventDefault();
+  const{data,error}=await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
+  if(error)return note(error.message);user=data.user;$("login").hidden=true;pull()};
+ document.addEventListener("visibilitychange",()=>{if(!document.hidden)pull()})}
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+function apiKey(){let k=localStorage.getItem("wl-key");if(!k){k=(prompt("Paste your TMDB API key (v3)")||"").trim();if(k)localStorage.setItem("wl-key",k)}return k}
+async function api(path,params={}){
+ const r=await fetch("https://api.themoviedb.org/3"+path+"?"+new URLSearchParams({...params,api_key:apiKey()}));
+ if(!r.ok)throw new Error(r.status===401?"Wrong API key. Change it in settings.":"TMDB error "+r.status);return r.json()}
+async function search(text){
+ const m=text.match(/^(.*?)\s+\(?((?:19|20)\d\d)\)?$/);
+ const{results}=await api("/search/multi",{query:m?m[1]:text});
+ const hits=results.filter(x=>x.media_type!=="person");
+ return m?hits.sort((a,b)=>year(b).startsWith(m[2])-year(a).startsWith(m[2])):hits}
+const year=x=>(x.release_date||x.first_air_date||"").slice(0,4);
+async function add(hit,list){
+ const id=hit.media_type+hit.id;
+ if(lib.some(i=>i.id===id&&i.list===list))return;
+ const d=await api(`/${hit.media_type}/${hit.id}`,{append_to_response:"credits"});
+ lib.push({id,list,status:"To watch",mine:"",added:Date.now(),title:d.title||d.name,year:year(d),poster:d.poster_path,score:+d.vote_average.toFixed(1),genres:d.genres.map(g=>g.name),
+  length:d.runtime?d.runtime+" min":d.number_of_seasons?d.number_of_seasons+" season(s)":"",
+  by:(d.created_by?.length?d.created_by:d.credits.crew.filter(c=>c.job==="Director")).map(c=>c.name).join(", "),
+  cast:d.credits.cast.slice(0,6).map(c=>c.name).join(", "),overview:d.overview});
+ store();draw()}
+const poster=p=>p?el("img",{src:"https://image.tmdb.org/t/p/w342"+p,alt:"",loading:"lazy"}):el("div",{className:"ph"});
+const card=(p,title,sub,fn)=>el("button",{className:"card",onclick:fn},poster(p),title,el("small",{textContent:sub}));
+function options(sel,first,values){const cur=sel.value;sel.replaceChildren(...[first,...new Set(values)].map(v=>el("option",{textContent:v})));sel.value=cur;if(!sel.value)sel.value=first}
+function draw(){
+ options($("fList"),"All lists",lib.map(i=>i.list));options($("fGenre"),"All genres",lib.flatMap(i=>i.genres).sort());
+ const L=$("fList").value,G=$("fGenre").value,S=$("fStatus").value,o=$("sort").value;
+ const shown=lib.filter(i=>(L==="All lists"||i.list===L)&&(G==="All genres"||i.genres.includes(G))&&(S==="All status"||i.status===S))
+  .sort((a,b)=>o==="Title"?a.title.localeCompare(b.title):o==="Year"?b.year-a.year:o==="TMDB rating"?b.score-a.score:b.added-a.added);
+ $("lib").replaceChildren(...shown.map(i=>card(i.poster,i.title,`${i.year}, ★ ${i.score}`,()=>open(i))));
+ if(!shown.length)$("lib").textContent=lib.length?"Nothing matches these filters.":"Search above to add your first title."}
+function open(i){
+ const st=el("select",{onchange:e=>{i.status=e.target.value;store();draw()}},...["To watch","Watching","Watched"].map(v=>el("option",{textContent:v})));st.value=i.status;
+ const mine=el("input",{type:"number",min:1,max:10,placeholder:"My rating /10",value:i.mine,onchange:e=>{i.mine=e.target.value;store()}});
+ $("dlg").replaceChildren(poster(i.poster),el("h2",{textContent:i.title}),
+  el("small",{textContent:[i.year,i.length,"TMDB "+i.score,i.list].filter(Boolean).join(", ")}),
+  el("p",{textContent:i.genres.join(", ")}),el("p",{textContent:i.overview}),
+  el("small",{textContent:"Director or creator: "+(i.by||"unknown")}),el("small",{textContent:"Cast: "+i.cast}),
+  el("div",{className:"row"},st,mine,
+   el("button",{textContent:"Remove",onclick:()=>{if(confirm("Remove this title?")){lib=lib.filter(x=>x!==i);store();draw();$("dlg").close()}}}),
+   el("button",{textContent:"Close",onclick:()=>$("dlg").close()})));
+ const more=el("div");$("dlg").append(more);extras(i,more);
+ if(!$("dlg").open)$("dlg").showModal()}
+const addCard=h=>card(h.poster_path,h.title||h.name,"+ Add "+year(h),async e=>{const note=e.currentTarget.querySelector("small");try{await add(h,$("listName").value.trim()||$("fList").value.replace("All lists","Unsorted"));note.textContent="Added"}catch(x){alert(x.message)}});
+async function trending(){
+ if(!localStorage.getItem("wl-key")){$("results").replaceChildren(el("button",{textContent:"Connect TMDB",onclick:()=>{if(apiKey())trending()}}));return}
+ try{const{results}=await api("/trending/all/week");$("head").textContent="Trending this week";$("results").replaceChildren(...results.filter(x=>x.media_type!=="person").map(addCard))}
+ catch(x){$("results").textContent=x.message}}
+async function extras(i,box){
+ const type=i.id.startsWith("movie")?"movie":"tv";
+ try{const d=await api(`/${type}/${i.id.slice(type.length)}`,{append_to_response:"videos,watch/providers,recommendations"});
+  const v=d.videos.results.find(x=>x.site==="YouTube"&&x.type==="Trailer");
+  const w=d["watch/providers"].results.BD||{};
+  const names=[...new Set([...(w.flatrate||[]),...(w.free||[]),...(w.rent||[])].map(x=>x.provider_name))];
+  if(v)box.append(el("p",{},el("a",{href:"https://www.youtube.com/watch?v="+encodeURIComponent(v.key),target:"_blank",rel:"noopener",textContent:"Watch trailer"})));
+  box.append(el("p",{textContent:"Where to watch in Bangladesh: "+(names.join(", ")||"no data")}),el("h2",{textContent:"More like this"}),
+   el("div",{className:"grid strip"},...d.recommendations.results.slice(0,8).map(h=>addCard({...h,media_type:type}))))}
+ catch(x){box.textContent=x.message}}
+$("q").onkeydown=async e=>{
+ if(e.key!=="Enter")return;
+ const text=e.target.value.trim();if(!text)return trending();
+ try{const hits=(await search(text)).slice(0,12);$("head").textContent="Search results";
+  $("results").replaceChildren(...hits.map(addCard));
+  if(!hits.length)$("results").textContent="No matches. Try the original title."}
+ catch(x){$("results").textContent=x.message}};
+$("imp").onclick=async()=>{
+ const list=$("listName").value.trim()||"Unsorted",titles=$("bulk").value.split("\n").map(s=>s.trim()).filter(Boolean),missed=[];
+ $("imp").disabled=true;
+ for(const[n,t]of titles.entries()){$("msg").textContent=`Importing ${n+1} of ${titles.length}`;
+  try{const h=(await search(t))[0];h?await add(h,list):missed.push(t)}catch(x){missed.push(t)}}
+ $("bulk").value=missed.join("\n");$("msg").textContent=missed.length?missed.length+" not imported. They’re still in the box.":"Imported.";$("imp").disabled=false};
+for(const s of["fList","fGenre","fStatus","sort"])$(s).onchange=draw;
+$("exp").onclick=()=>el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(lib)],{type:"application/json"})),download:"watchlist-backup.json"}).click();
+$("res").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(Array.isArray(d)&&confirm("Replace your current library?")){lib=d;store();draw()}}catch(x){alert("That isn’t a backup file.")}};
+$("key").onclick=()=>{localStorage.removeItem("wl-key");apiKey()};
+draw();trending();startSync();
+</script></body></html>
